@@ -1,0 +1,10 @@
+{
+	"node": "n8n-nodes-papertool.paperTool",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Utility"],
+	"resources": {
+		"credentialDocumentation": [{ "url": "https://papertool.in/docs/integrations/n8n" }],
+		"primaryDocumentation": [{ "url": "https://papertool.in/docs/integrations/n8n" }]
+	}
+}

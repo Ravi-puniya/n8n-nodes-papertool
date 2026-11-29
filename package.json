@@ -1,0 +1,49 @@
+{
+  "name": "n8n-nodes-papertool",
+  "version": "0.1.0",
+  "description": "n8n node for PaperTool: fill your PDF templates with workflow data and get the PDF.",
+  "license": "MIT",
+  "homepage": "https://papertool.in",
+  "keywords": [
+    "n8n-community-node-package",
+    "papertool",
+    "pdf",
+    "invoice",
+    "pdf-generation"
+  ],
+  "author": {
+    "name": "PaperTool",
+    "email": "support@papertool.in"
+  },
+  "scripts": {
+    "build": "n8n-node build",
+    "build:watch": "tsc --watch",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix",
+    "release": "n8n-node release",
+    "prepublishOnly": "n8n-node prerelease"
+  },
+  "files": [
+    "dist"
+  ],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": [
+      "dist/credentials/PaperToolApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/PaperTool/PaperTool.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "^0.58.8",
+    "eslint": "^9.29.0",
+    "prettier": "^3.10.1",
+    "typescript": "^5.9.3"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  }
+}
