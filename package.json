@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-papertool",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "n8n node for PaperTool: fill your PDF templates with workflow data and get the PDF.",
   "license": "MIT",
   "homepage": "https://papertool.in/docs/integrations/n8n",
