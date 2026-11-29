@@ -3,7 +3,14 @@
   "version": "0.1.0",
   "description": "n8n node for PaperTool: fill your PDF templates with workflow data and get the PDF.",
   "license": "MIT",
-  "homepage": "https://papertool.in",
+  "homepage": "https://papertool.in/docs/integrations/n8n",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ravi-puniya/n8n-nodes-papertool.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Ravi-puniya/n8n-nodes-papertool/issues"
+  },
   "keywords": [
     "n8n-community-node-package",
     "papertool",
