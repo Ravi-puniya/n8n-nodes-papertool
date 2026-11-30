@@ -37,6 +37,20 @@ const FIELD_TYPES: Record<string, FieldType> = {
 
 const POLL_INTERVAL_MS = 2000;
 
+type OutputFormat = 'pdf' | 'png' | 'jpg';
+
+/** Each output format: its file extension and MIME type. */
+const FORMATS: Record<OutputFormat, { extension: string; mimeType: string }> = {
+	pdf: { extension: 'pdf', mimeType: 'application/pdf' },
+	png: { extension: 'png', mimeType: 'image/png' },
+	jpg: { extension: 'jpg', mimeType: 'image/jpeg' },
+};
+
+function toFormat(value: unknown): OutputFormat | null {
+	if (value === 'jpeg') return 'jpg';
+	return value === 'pdf' || value === 'png' || value === 'jpg' ? value : null;
+}
+
 /** Values the user left empty are dropped, so PaperTool applies the field's default. */
 function cleanBody(values: IDataObject, tableKeys: Set<string>): IDataObject {
 	const body: IDataObject = {};
@@ -55,15 +69,31 @@ function cleanBody(values: IDataObject, tableKeys: Set<string>): IDataObject {
 	return body;
 }
 
-function safeFileName(name: string): string {
+function safeFileName(name: string, extension: string): string {
 	// No path separators, characters Windows forbids, or control characters.
 	const visible = Array.from(name, (ch) => (ch.charCodeAt(0) < 32 ? '-' : ch)).join('');
 	const cleaned = visible.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'document';
-	return cleaned.toLowerCase().endsWith('.pdf') ? cleaned : `${cleaned}.pdf`;
+	// "document.pdf" for an image becomes "document.png": the extension follows the file.
+	const base = cleaned.replace(/\.(pdf|png|jpe?g)$/i, '') || 'document';
+	return `${base}.${extension}`;
 }
 
-/** One output item for both operations: the job details, plus the PDF file when it is ready. */
-async function toOutput(ctx: IExecuteFunctions, body: IDataObject, options: IDataObject, itemIndex: number): Promise<INodeExecutionData> {
+/**
+ * One output item for both operations: the job details, plus the file when it is ready.
+ * `requested` is the format asked for; PaperTool's answer says what was made.
+ */
+async function toOutput(
+	ctx: IExecuteFunctions,
+	body: IDataObject,
+	options: IDataObject,
+	itemIndex: number,
+	requested: OutputFormat | null,
+): Promise<INodeExecutionData> {
+	const signedUrl = typeof body.signedUrl === 'string' ? body.signedUrl : '';
+	// Older answers don't say the format; the link's file name does.
+	const fromLink = toFormat(/\.(pdf|png|jpe?g)(?:\?|$)/i.exec(signedUrl)?.[1]?.toLowerCase());
+	const format = toFormat(body.format) ?? fromLink ?? requested;
+	const expired = body.status === 'expired';
 	const json: IDataObject = {
 		jobId: body.jobId ?? null,
 		status: body.status ?? null,
@@ -72,14 +102,19 @@ async function toOutput(ctx: IExecuteFunctions, body: IDataObject, options: IDat
 		language: body.language ?? null,
 		version: body.version ?? null,
 		pdfSizeBytes: body.pdfSizeBytes ?? null,
-		error: body.status === 'failed' ? (body.error ?? 'PDF generation failed') : null,
+		format: format ?? null,
+		error:
+			body.status === 'failed' || expired
+				? (body.error ?? (expired ? 'The file was deleted after your plan storage period. Generate it again.' : 'PDF generation failed'))
+				: null,
 	};
 	const item: INodeExecutionData = { json, pairedItem: { item: itemIndex } };
 	if (body.status === 'completed' && typeof body.signedUrl === 'string' && options.download !== false) {
 		const file = await downloadPdf(ctx, body.signedUrl);
 		const field = typeof options.binaryPropertyName === 'string' && options.binaryPropertyName.trim() ? options.binaryPropertyName.trim() : 'data';
-		const name = safeFileName(typeof options.fileName === 'string' ? options.fileName : 'document.pdf');
-		item.binary = { [field]: await ctx.helpers.prepareBinaryData(file, name, 'application/pdf') };
+		const kind = FORMATS[format ?? 'pdf'];
+		const name = safeFileName(typeof options.fileName === 'string' ? options.fileName : 'document', kind.extension);
+		item.binary = { [field]: await ctx.helpers.prepareBinaryData(file, name, kind.mimeType) };
 	}
 	return item;
 }
@@ -152,6 +187,31 @@ export class PaperTool implements INodeType {
 				displayOptions: { show: { operation: ['generate'] } },
 			},
 			{
+				displayName: 'Output Format',
+				name: 'format',
+				type: 'options',
+				options: [
+					{ name: 'JPG Image', value: 'jpg', description: 'A JPG image of the page: smaller files, white background' },
+					{ name: 'PDF', value: 'pdf', description: 'A PDF document' },
+					{ name: 'PNG Image', value: 'png', description: 'A PNG image of the page: the sharpest text' },
+				],
+				default: 'pdf',
+				description: 'Whether to get a PDF or an image. Each image counts as one PDF towards your monthly limit.',
+				displayOptions: { show: { operation: ['generate'] } },
+			},
+			{
+				displayName: 'Image Quality',
+				name: 'quality',
+				type: 'options',
+				options: [
+					{ name: 'Print (300 DPI)', value: 'print', description: 'For printing. An A4 page is about 2480 x 3508 px.' },
+					{ name: 'Standard', value: 'standard', description: '2x screen resolution. An A4 page is about 1587 x 2245 px.' },
+				],
+				default: 'standard',
+				description: 'Resolution of the image',
+				displayOptions: { show: { operation: ['generate'], format: ['png', 'jpg'] } },
+			},
+			{
 				displayName: 'Options',
 				name: 'options',
 				type: 'collection',
@@ -160,18 +220,18 @@ export class PaperTool implements INodeType {
 				displayOptions: { show: { operation: ['generate'] } },
 				options: [
 					{
-						displayName: 'Download PDF',
+						displayName: 'Download File',
 						name: 'download',
 						type: 'boolean',
 						default: true,
-						description: 'Whether to attach the PDF file to the output (as binary data). Off returns only the link, valid for 1 hour.',
+						description: 'Whether to attach the PDF or image file to the output (as binary data). Off returns only the link, valid for 1 hour.',
 					},
 					{
 						displayName: 'File Name',
 						name: 'fileName',
 						type: 'string',
-						default: 'document.pdf',
-						description: 'Name of the attached PDF file',
+						default: 'document',
+						description: 'Name of the attached file. The extension (.pdf, .png or .jpg) is added to match the file.',
 					},
 					{
 						displayName: 'Max Wait (Seconds)',
@@ -186,7 +246,7 @@ export class PaperTool implements INodeType {
 						name: 'binaryPropertyName',
 						type: 'string',
 						default: 'data',
-						description: 'Name of the binary field that holds the PDF',
+						description: 'Name of the binary field that holds the file',
 					},
 					{
 						displayName: 'Wait for PDF',
@@ -217,25 +277,25 @@ export class PaperTool implements INodeType {
 				displayOptions: { show: { operation: ['getStatus'] } },
 				options: [
 					{
-						displayName: 'Download PDF',
+						displayName: 'Download File',
 						name: 'download',
 						type: 'boolean',
 						default: true,
-						description: 'Whether to attach the PDF file when it is ready',
+						description: 'Whether to attach the PDF or image file when it is ready',
 					},
 					{
 						displayName: 'File Name',
 						name: 'fileName',
 						type: 'string',
-						default: 'document.pdf',
-						description: 'Name of the attached PDF file',
+						default: 'document',
+						description: 'Name of the attached file. The extension (.pdf, .png or .jpg) is added to match the file.',
 					},
 					{
 						displayName: 'Put Output File in Field',
 						name: 'binaryPropertyName',
 						type: 'string',
 						default: 'data',
-						description: 'Name of the binary field that holds the PDF',
+						description: 'Name of the binary field that holds the file',
 					},
 				],
 			},
@@ -306,13 +366,15 @@ export class PaperTool implements INodeType {
 					}
 					const options = this.getNodeParameter('statusOptions', i, {}) as IDataObject;
 					const { body } = await paperToolRequest(this, 'GET', `/pdf/status/${encodeURIComponent(jobId)}`);
-					results.push(await toOutput(this, body, options, i));
+					results.push(await toOutput(this, body, options, i, null));
 					continue;
 				}
 
 				const templateId = this.getNodeParameter('templateId', i) as string;
 				const language = (this.getNodeParameter('language', i, '') as string) || '';
 				const options = this.getNodeParameter('options', i, {}) as IDataObject;
+				const format = toFormat(this.getNodeParameter('format', i, 'pdf')) ?? 'pdf';
+				const quality = this.getNodeParameter('quality', i, 'standard') as string;
 				const mapper = this.getNodeParameter('fields', i) as {
 					mappingMode?: string;
 					value?: IDataObject | null;
@@ -330,6 +392,11 @@ export class PaperTool implements INodeType {
 
 				const payload = cleanBody(values, tableKeys);
 				if (language) payload.language = language;
+				// Left out for a PDF, so that request is the same as before.
+				if (format !== 'pdf') {
+					payload.format = format;
+					payload.quality = quality === 'print' ? 'print' : 'standard';
+				}
 
 				const wait = options.wait !== false;
 				const path = `/pdf/${wait ? 'sync' : 'async'}/${encodeURIComponent(templateId)}`;
@@ -350,7 +417,7 @@ export class PaperTool implements INodeType {
 					}
 				}
 
-				results.push(await toOutput(this, body, options, i));
+				results.push(await toOutput(this, body, options, i, format));
 			} catch (error) {
 				if (this.continueOnFail()) {
 					results.push({ json: { error: (error as Error).message }, pairedItem: { item: i } });
